@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Closet App</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div id="app">
+        <div class="container">
+            <div class="closet-frame">
+                <div class="closet-header">
+                    <button class="add-button" id="addButton">+</button>
+                </div>
+                <div class="closet-content" id="closetContent">
+                    <p class="empty-message">Click + to add clothing items</p>
+                </div>
+            </div>
+
+            <div class="mirror-frame">
+                <div class="mirror-header">
+                    <button class="profile-button" id="profileButton">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                            <circle cx="12" cy="7" r="4"></circle>
+                        </svg>
+                    </button>
+                </div>
+                <div class="mirror-content" id="mirrorContent">
+                    <div class="model-display" id="modelDisplay">
+                        <p class="mirror-text">Your outfit will appear here</p>
+                    </div>
+                </div>
+                
+                <div class="filters-section">
+                    <div class="filter-group">
+                        <h3>Occasion</h3>
+                        <div class="filter-options" id="occasionFilters">
+                            <button class="filter-btn" data-occasion="corporate">Corporate Casual</button>
+                            <button class="filter-btn" data-occasion="formal">Formal Party</button>
+                            <button class="filter-btn" data-occasion="casual">Casual Event</button>
+                            <button class="filter-btn" data-occasion="workout">Working Out</button>
+                            <button class="filter-btn" data-occasion="lounge">Lounging</button>
+                        </div>
+                    </div>
+                    
+                    <div class="filter-group">
+                        <h3>Weather</h3>
+                        <div class="filter-options" id="weatherFilters">
+                            <button class="filter-btn" data-weather="hot">Hot (80°F+)</button>
+                            <button class="filter-btn" data-weather="normal">Normal (60-79°F)</button>
+                            <button class="filter-btn" data-weather="cold">Cold (38-60°F)</button>
+                            <button class="filter-btn" data-weather="very-cold">Very Cold (<38°F)</button>
+                        </div>
+                    </div>
+                </div>
+                
+                <button class="dress-me-button" id="dressMeButton" disabled>Dress Me!</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="uploadModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Upload Clothing Items</h2>
+                <button class="close-button" id="closeModal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <button class="upload-button" id="uploadButton">Choose Files</button>
+                <div class="uploaded-items" id="uploadedItems"></div>
+                <div class="categorization-section" id="categorizationSection"></div>
+            </div>
+            <div class="modal-footer">
+                <button class="save-button" id="saveButton">Save & Close</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

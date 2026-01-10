@@ -1,0 +1,25 @@
+{
+  "name": "closet-app",
+  "version": "1.0.0",
+  "description": "A desktop application to manage your closet and generate outfits",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev"
+  },
+  "keywords": [
+    "closet",
+    "outfit",
+    "fashion"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^28.0.0"
+  },
+  "dependencies": {
+    "@google/generative-ai": "^0.24.1",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  }
+}
