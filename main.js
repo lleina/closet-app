@@ -3,8 +3,12 @@ const path = require('path');
 const fs = require('fs');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const config = require('./config');
+const MLMetrics = require('./ml-metrics');
+const ColorSimilarityEngine = require('./color-similarity');
 
 let mainWindow;
+let mlMetrics;
+let colorEngine;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -48,6 +52,14 @@ const closetDataPath = path.join(app.getPath('userData'), 'closet-data');
 if (!fs.existsSync(closetDataPath)) {
   fs.mkdirSync(closetDataPath, { recursive: true });
 }
+
+// Initialize ML Metrics tracking
+const metricsPath = path.join(app.getPath('userData'), 'ml-metrics');
+mlMetrics = new MLMetrics(metricsPath);
+mlMetrics.startSession();
+
+// Initialize Color Similarity Engine
+colorEngine = new ColorSimilarityEngine();
 
 ipcMain.handle('upload-clothing', async (event) => {
   const result = await dialog.showOpenDialog(mainWindow, {
@@ -133,6 +145,31 @@ ipcMain.handle('get-profile', async (event) => {
   return { success: false };
 });
 
+ipcMain.handle('remove-profile', async (event) => {
+  const profilePath = path.join(closetDataPath, 'profile.jpg');
+  try {
+    if (fs.existsSync(profilePath)) {
+      fs.unlinkSync(profilePath);
+    }
+    return { success: true };
+  } catch (error) {
+    console.error('Error removing profile:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('delete-clothing-item', async (event, itemPath) => {
+  try {
+    if (fs.existsSync(itemPath)) {
+      fs.unlinkSync(itemPath);
+    }
+    return { success: true };
+  } catch (error) {
+    console.error('Error deleting clothing item:', error);
+    return { success: false, error: error.message };
+  }
+});
+
 ipcMain.handle('classify-and-save-clothing', async (event, files) => {
   try {
     const genAI = new GoogleGenerativeAI(config.GEMINI_API_KEY);
@@ -176,6 +213,8 @@ Examples:
 Analyze the item and respond with ONLY the three values, comma-separated. Be BROAD with formality!`;
 
       try {
+        const startTime = Date.now();
+        
         const result = await visionModel.generateContent([
           classificationPrompt,
           {
@@ -188,7 +227,9 @@ Analyze the item and respond with ONLY the three values, comma-separated. Be BRO
         
         const response = await result.response;
         const text = response.text().trim();
-        console.log(`AI classification for ${file.originalName}: ${text}`);
+        const latency = Date.now() - startTime;
+        
+        console.log(`AI classification for ${file.originalName}: ${text} (${latency}ms)`);
         
         const parts = text.split(',').map(s => s.trim().toLowerCase());
         const category = parts[0] || 'accessories';
@@ -208,6 +249,16 @@ Analyze the item and respond with ONLY the three values, comma-separated. Be BRO
           weather: weather,
           formality: formality,
           addedAt: new Date().toISOString()
+        });
+        
+        // Log metrics
+        mlMetrics.logClassification({
+          category,
+          weather,
+          formality,
+          modelVersion: 'gemini-2.5-flash',
+          latency,
+          success: true
         });
         
         await new Promise(resolve => setTimeout(resolve, 500));
@@ -482,8 +533,17 @@ function fallbackFilter(outfit, occasion, weather) {
   return filtered;
 }
 
-ipcMain.handle('generate-outfit-description', async (event, { occasion, weather, outfit }) => {
+ipcMain.handle('generate-outfit-description', async (event, { occasion, weather, outfit, profilePicture }) => {
+  const startTime = Date.now();
+  
   if (!config.IMAGE_GENERATION_ENABLED || !config.GEMINI_API_KEY || config.GEMINI_API_KEY === 'YOUR_API_KEY_HERE') {
+    mlMetrics.logOutfitGeneration({
+      success: false,
+      error: 'API key not configured',
+      occasion,
+      weather,
+      latency: Date.now() - startTime
+    });
     return { success: false, error: 'API key not configured' };
   }
 
@@ -494,6 +554,13 @@ ipcMain.handle('generate-outfit-description', async (event, { occasion, weather,
     const filteredOutfit = fallbackFilter(outfit, occasion, weather);
     
     if (filteredOutfit.length === 0) {
+      mlMetrics.logOutfitGeneration({
+        success: false,
+        error: 'No suitable clothing found',
+        occasion,
+        weather,
+        latency: Date.now() - startTime
+      });
       return { 
         success: false, 
         error: 'No suitable clothing found for the selected occasion and weather. Try adding more items to your closet!' 
@@ -553,7 +620,24 @@ Keep it concise but detailed. Format: "Item 1: [description]. Item 2: [descripti
     try {
       const imageModel = genAI.getGenerativeModel({ model: config.GEMINI_MODEL });
       
-      const prompt = `Create a professional fashion photography image of Jennie Kim from BLACKPINK wearing these exact clothing items shown in the images. 
+      // Prepare profile picture if available
+      let profileImagePart = null;
+      if (profilePicture && fs.existsSync(profilePicture)) {
+        const profileBuffer = fs.readFileSync(profilePicture);
+        const profileBase64 = profileBuffer.toString('base64');
+        profileImagePart = {
+          inlineData: {
+            data: profileBase64,
+            mimeType: 'image/jpeg'
+          }
+        };
+      }
+      
+      const modelDescription = profileImagePart 
+        ? 'the person shown in the reference photo' 
+        : 'Jennie Kim from BLACKPINK';
+      
+      const prompt = `Create a professional fashion photography image of ${modelDescription} wearing these exact clothing items shown in the images. 
 
 Setting: ${occasionDescriptions[occasion]}, perfect for ${weatherDescriptions[weather]}.
 Weather-appropriate styling: ${weatherOutfitGuidance[weather]}
@@ -563,13 +647,19 @@ Requirements:
 - Match all colors, patterns, and styles precisely
 - Full body shot showing complete outfit
 - Studio lighting with clean white background
-- High fashion editorial style
-- Confident pose, K-pop idol aesthetic
+- High fashion editorial style${profileImagePart ? '' : '\n- Confident pose, K-pop idol aesthetic'}
 - Photorealistic, high quality`;
       
       console.log('Generating outfit image with actual clothing images...');
       
-      const result = await imageModel.generateContent([prompt, ...imageParts]);
+      // Build content array with profile picture first if available
+      const contentParts = [prompt];
+      if (profileImagePart) {
+        contentParts.push(profileImagePart);
+      }
+      contentParts.push(...imageParts);
+      
+      const result = await imageModel.generateContent(contentParts);
       response = await result.response;
       
       console.log('Full response:', JSON.stringify(response, null, 2));
@@ -578,7 +668,7 @@ Requirements:
       console.log('Falling back to text-based image generation with detailed analysis...');
       
       const imageModel = genAI.getGenerativeModel({ model: config.GEMINI_MODEL });
-      const prompt = buildEnhancedImagePrompt(occasion, weather, limitedOutfit, clothingAnalysis);
+      const prompt = buildEnhancedImagePrompt(occasion, weather, limitedOutfit, clothingAnalysis, profilePicture);
       const result = await imageModel.generateContent(prompt);
       response = await result.response;
       console.log('Fallback response:', JSON.stringify(response, null, 2));
@@ -619,6 +709,16 @@ Requirements:
       
       console.log('Image generated successfully and saved to:', imagePath);
       
+      // Log successful outfit generation
+      mlMetrics.logOutfitGeneration({
+        success: true,
+        occasion,
+        weather,
+        itemCount: limitedOutfit.length,
+        latency: Date.now() - startTime,
+        hasImage: true
+      });
+      
       return { 
         success: true, 
         imageBase64: imageBase64,
@@ -631,6 +731,17 @@ Requirements:
     if (response.candidates && response.candidates[0] && response.candidates[0].content && response.candidates[0].content.parts && response.candidates[0].content.parts[0] && response.candidates[0].content.parts[0].text) {
       const text = response.candidates[0].content.parts[0].text;
       console.log('Got text response instead of image');
+      
+      // Log text-only outfit generation
+      mlMetrics.logOutfitGeneration({
+        success: true,
+        occasion,
+        weather,
+        itemCount: limitedOutfit.length,
+        latency: Date.now() - startTime,
+        hasImage: false
+      });
+      
       return {
         success: true,
         description: text + '\n\nYour clothing analysis:\n' + clothingAnalysis,
@@ -643,6 +754,16 @@ Requirements:
     throw new Error('No image or content generated in response');
   } catch (error) {
     console.error('Error generating outfit image:', error);
+    
+    // Log failure
+    mlMetrics.logOutfitGeneration({
+      success: false,
+      error: error.message,
+      occasion,
+      weather,
+      latency: Date.now() - startTime
+    });
+    
     return { success: false, error: error.message };
   }
 });
@@ -698,7 +819,7 @@ async function prepareImagesForAPI(outfit) {
   return imageParts;
 }
 
-function buildEnhancedImagePrompt(occasion, weather, outfit, clothingAnalysis) {
+function buildEnhancedImagePrompt(occasion, weather, outfit, clothingAnalysis, profilePicture) {
   const occasionDescriptions = {
     'corporate': 'professional corporate office setting',
     'formal': 'elegant upscale formal event',
@@ -713,8 +834,15 @@ function buildEnhancedImagePrompt(occasion, weather, outfit, clothingAnalysis) {
     'cold': 'cool autumn/winter weather',
     'very-cold': 'very cold winter weather'
   };
+  
+  const modelDescription = (profilePicture && fs.existsSync(profilePicture)) 
+    ? 'a person' 
+    : 'Jennie Kim from BLACKPINK';
+  const styleNote = (profilePicture && fs.existsSync(profilePicture))
+    ? 'Confident pose with sophisticated styling'
+    : 'Confident pose with sophisticated styling\n- K-pop idol aesthetic';
 
-  return `Professional fashion photography of Jennie Kim from BLACKPINK wearing this exact outfit:
+  return `Professional fashion photography of ${modelDescription} wearing this exact outfit:
 
 ${clothingAnalysis}
 
@@ -724,8 +852,7 @@ Style requirements:
 - Full body shot showing complete outfit
 - Studio lighting with clean white background
 - High fashion editorial photography style
-- Confident pose with sophisticated styling
-- K-pop idol aesthetic
+- ${styleNote}
 - Photorealistic, high quality
 - Match the EXACT colors, patterns, and styles described above
 - Do not add or change any clothing items`;
@@ -765,3 +892,72 @@ ${occasionDescriptions[occasion]}, perfect for ${weatherDescriptions[weather]}.
 Full body shot, studio lighting, clean white background, high fashion editorial style.
 Confident pose, sophisticated styling, K-pop idol aesthetic, photorealistic, high quality.`;
 }
+
+// ML Metrics IPC Handlers
+ipcMain.handle('get-ml-metrics', async (event) => {
+  try {
+    const summary = mlMetrics.getSummary();
+    return { success: true, metrics: summary };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('export-ml-metrics', async (event) => {
+  try {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export ML Metrics',
+      defaultPath: `ml-metrics-${Date.now()}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    });
+
+    if (result.canceled || !result.filePath) {
+      return { success: false, canceled: true };
+    }
+
+    const exported = mlMetrics.exportMetrics(result.filePath);
+    return { success: exported, path: result.filePath };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
+// Color Similarity IPC Handlers
+ipcMain.handle('find-similar-items', async (event, { targetPath, allItems }) => {
+  try {
+    const candidatePaths = allItems.map(item => item.path);
+    const similar = await colorEngine.findSimilarItems(targetPath, candidatePaths, 5);
+    
+    return { success: true, similarItems: similar };
+  } catch (error) {
+    console.error('Error finding similar items:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('calculate-outfit-harmony', async (event, outfitPaths) => {
+  try {
+    const harmony = await colorEngine.calculateOutfitHarmony(outfitPaths);
+    return { success: true, harmony };
+  } catch (error) {
+    console.error('Error calculating outfit harmony:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('extract-dominant-colors', async (event, imagePath) => {
+  try {
+    const colors = await colorEngine.extractDominantColors(imagePath, 5);
+    return { success: true, colors };
+  } catch (error) {
+    console.error('Error extracting dominant colors:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+// End session on app quit
+app.on('before-quit', () => {
+  if (mlMetrics) {
+    mlMetrics.endSession();
+  }
+});

@@ -2,5 +2,13 @@ node_modules/
 dist/
 *.log
 .DS_Store
+
+# User data
 closet-data/
+ml-metrics/
+
+# Configuration (contains API key)
 config.js
+
+# Generated files
+generated-outfit-*.png
